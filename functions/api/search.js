@@ -24,12 +24,23 @@ function json(data, status = 200) {
   });
 }
 
-export async function onRequestGet({ request, env }) {
-  const apiKey = env.GOOGLE_MAPS_API_KEY;
-  if (!apiKey) {
-    return json({ error: "Falta configurar GOOGLE_MAPS_API_KEY en los secretos de Cloudflare Pages." }, 503);
-  }
+// Datos deliberadamente ficticios: sirven para probar filtros y presentación,
+// pero nunca deben confundirse con negocios reales ni con un ranking.
+function demoResults(sector, city) {
+  return [1, 2, 3, 4, 5].map((n) => ({
+    placeId: null,
+    name: `Empresa de demostración ${n}`,
+    address: `${sector} · ${city} (dirección ficticia)`,
+    rating: [4.8, 4.6, 4.5, 4.3, 4.1][n - 1],
+    reviewCount: [126, 84, 63, 41, 28][n - 1],
+    mapsUrl: null,
+    businessStatus: null,
+    attributions: [],
+    demo: true
+  }));
+}
 
+export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const sector = (url.searchParams.get("sector") || "").trim().toLocaleLowerCase("es");
   const city = (url.searchParams.get("city") || "").trim();
@@ -41,6 +52,18 @@ export async function onRequestGet({ request, env }) {
     return json({ error: "Indica una ciudad o municipio válido de Galicia." }, 400);
   }
 
+  const apiKey = env.GOOGLE_MAPS_API_KEY;
+  if (!apiKey) {
+    return json({
+      mode: "demo",
+      source: "TOPLOCAL · datos ficticios de demostración",
+      notice: "MODO DEMOSTRACIÓN: todos los nombres, direcciones, valoraciones y opiniones que aparecen son datos inventados. No corresponden a empresas reales, no son recomendaciones y no constituyen un ranking.",
+      query: `${sector} en ${city}, Galicia`,
+      ordering: "Orden ficticio únicamente para probar la interfaz.",
+      results: demoResults(sector, city)
+    });
+  }
+
   try {
     const googleResponse = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
@@ -48,14 +71,9 @@ export async function onRequestGet({ request, env }) {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": apiKey,
         "X-Goog-FieldMask": [
-          "places.id",
-          "places.displayName",
-          "places.formattedAddress",
-          "places.rating",
-          "places.userRatingCount",
-          "places.googleMapsUri",
-          "places.businessStatus",
-          "places.attributions"
+          "places.id", "places.displayName", "places.formattedAddress",
+          "places.rating", "places.userRatingCount", "places.googleMapsUri",
+          "places.businessStatus", "places.attributions"
         ].join(",")
       },
       body: JSON.stringify({
@@ -74,7 +92,6 @@ export async function onRequestGet({ request, env }) {
       return json({ error: "Google Places no ha podido completar la búsqueda. Comprueba la clave, la API y la facturación." }, 502);
     }
 
-    // La respuesta se muestra en tiempo real; no se persiste ni cachea contenido de Google.
     const places = (payload.places || []).map((p) => ({
       placeId: p.id || null,
       name: p.displayName?.text || "Empresa sin nombre disponible",
@@ -87,6 +104,7 @@ export async function onRequestGet({ request, env }) {
     }));
 
     return json({
+      mode: "google",
       source: "Google Places API (New)",
       query: `${sector} en ${city}, Galicia, España`,
       ordering: "Orden de relevancia devuelto por Google; no es un ranking TOPLOCAL.",
